@@ -1,0 +1,8 @@
+.venv
+**/.venv
+**/__pycache__
+**/logs
+data/raw
+data/stream.parquet
+mlruns
+.git

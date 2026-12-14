@@ -1,0 +1,27 @@
+[project]
+name = "ticket-routing"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "clickhouse-connect>=1.14.0",
+    "fastapi>=0.168.0",
+    "kafka-python>=3.0.13",
+    "loguru>=0.8.0",
+    "mlflow>=3",
+    "pandas>=3.1.2",
+    "prometheus-client>=0.26.0",
+    "pyarrow>=26.0.1",
+    "requests>=2.34.2",
+    "scikit-learn>=1.10.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "ml_service"]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
