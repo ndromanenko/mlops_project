@@ -26,6 +26,21 @@ class PredictionOut(BaseModel):
     latency_ms: float
 
 
+class FeedbackIn(BaseModel):
+    ticket_id: str = Field(..., min_length=1, max_length=256)
+    true_queue: str = Field(..., min_length=1, max_length=256)
+
+
+class HistoryItem(BaseModel):
+    ticket_id: str
+    queue: str
+    confidence: float
+    routed_to: str
+    model_version: str
+    created_at: datetime
+    true_queue: str | None
+
+
 class BatchIn(BaseModel):
     tickets: list[TicketIn] = Field(..., min_length=1, max_length=1000)
 

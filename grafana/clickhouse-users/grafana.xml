@@ -1,0 +1,22 @@
+<clickhouse>
+    <profiles>
+        <grafana_readonly>
+            <readonly>2</readonly>
+        </grafana_readonly>
+    </profiles>
+    <users>
+        <grafana>
+            <password>grafana-local</password>
+            <networks><ip>::/0</ip></networks>
+            <profile>grafana_readonly</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT ON support.predictions</query>
+                <query>GRANT SELECT ON support.labeled_predictions</query>
+                <query>GRANT SELECT ON support.feedback</query>
+                <query>GRANT SELECT ON support.retrain_checks</query>
+                <query>GRANT SELECT ON support.model_registry_log</query>
+            </grants>
+        </grafana>
+    </users>
+</clickhouse>

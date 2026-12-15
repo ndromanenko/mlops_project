@@ -12,15 +12,15 @@
 - Если меньше, тикет уходит на ручной разбор (`manual_review`).
 - Когда оператор подтверждает или исправляет отдел, это становится разметкой для переобучения.
 
-Бизнес-метрики (на отложенном test, 4289 тикетов):
+Бизнес-метрики штатного прогона `v1 → v2` (отложенный набор, 4289 тикетов):
 
 | Метрика | v1 (только английский) | После переобучения |
 |---|---|---|
-| Доля тикетов, ушедших автоматически | 21% | 29% |
-| Точность автоматической отправки | 0.89 | 0.92 |
-| macro-F1 по отделам | 0.45 | 0.54 |
+| Доля тикетов, ушедших автоматически | 21,4% | 19,8% |
+| Точность среди автоназначенных тикетов | 89,2% | 93,3% |
+| Macro-F1 по отделам | 0,4449 | 0,4688 |
 
-Итого модель снимает с первой линии около четверти ручной сортировки и почти не ошибается там, где уверена.
+После переобучения модель точнее назначает отдел автоматически, но чаще передаёт тикеты на ручную проверку. Это результаты одного прогона на отложенных данных, не замеры в реальной службе поддержки.
 
 Сценарий демо: компания работала только с англоязычными клиентами, потом начала получать обращения на немецком. Первая модель плохо понимает немецкие тикеты, срабатывают критерии переобучения, модель дообучается и обновляется в сервисе без остановки.
 
@@ -35,8 +35,28 @@
 | Kafka | топики tickets, predictions, feedback |
 | ClickHouse | хранит предсказания, тексты тикетов, разметку и журналы переобучения |
 | MLflow | хранит эксперименты и версии моделей |
+| Airflow | по расписанию запускает проверку условий и цикл переобучения |
+| Grafana | показывает поток тикетов, долю ручного разбора и качество на размеченных тикетах |
 
-Как идут данные: симулятор пишет тикет в `tickets`, ml_service классифицирует его и пишет результат в `predictions`, ClickHouse забирает `predictions` и `feedback` из Kafka сам (Kafka engine). Запросы через REST API тоже пишутся в `predictions`, поэтому все результаты попадают в базу одинаково.
+## Архитектура
+
+```mermaid
+flowchart LR
+    UI["Интерфейс оператора"] -->|REST: тикет, история, разметка| API["FastAPI + Kafka consumer"]
+    SIM["Симулятор тикетов"] -->|tickets / feedback| K["Kafka"]
+    K -->|tickets| API
+    API -->|predictions / feedback| K
+    K -->|predictions / feedback| CH[("ClickHouse")]
+    CH -->|История| API
+    CH -->|Разметка и статистика| AF["Airflow: проверка и переобучение"]
+    AF -->|Проверки и решения| CH
+    AF -->|Кандидат и алиас champion| MF["MLflow Registry"]
+    AF -->|POST /model/reload| API
+    MF -->|Версия champion| API
+    CH -->|Метрики| G["Grafana"]
+```
+
+[One-pager (PDF)](one-pager.pdf) · [Исходник](one-pager.md)
 
 ## Запуск
 
@@ -44,10 +64,13 @@
 docker compose up -d --build
 ```
 
-Первый запуск занимает 2-3 минуты.
+При первом запуске Docker скачивает образы и обучает начальную модель. UI становится доступен после загрузки модели.
 
 | Что | Адрес |
 |---|---|
+| Интерфейс оператора | http://localhost:8000 |
+| Airflow | http://localhost:8081 |
+| Grafana | http://localhost:3001/d/support-routing |
 | Swagger | http://localhost:8000/docs |
 | Метрики Prometheus | http://localhost:8000/metrics |
 | MLflow | http://localhost:5050 |
@@ -60,6 +83,10 @@ docker compose up -d --build
 curl -X POST localhost:8000/predict -H 'content-type: application/json' \
   -d '{"subject": "Charged twice", "body": "I was charged twice for my subscription, please refund."}'
 ```
+
+В интерфейсе оператора можно классифицировать тикет, посмотреть недавние предсказания и подтвердить или исправить отдел. Kafka принимает разметку сразу, в истории она появляется после обработки ClickHouse. Используйте учебные данные, не вводите обращения реальных клиентов.
+
+В Airflow логин `admin`, пароль можно получить командой `docker compose exec airflow cat /opt/airflow/standalone_admin_password.txt`.
 
 Остановка: `docker compose down`, полная очистка: `docker compose down -v`.
 
@@ -206,20 +233,7 @@ docker compose exec ml_service python -m scripts.run_retrain_cycle --force   # �
 
 ### Airflow
 
-Шаги цикла лежат в `ml_core/cycle.py`:
-
-```python
-from ml_core import cycle
-
-decision = cycle.check_retrain()                  # {"retrain": True/False, "reasons": [...], "stats": {...}}
-candidate = cycle.train("scheduled")              # {"version": "5", "run_id": ..., "test_metrics": {...}}
-result = cycle.promote(candidate["version"])      # {"decision": "published" или "rejected", ...}
-cycle.notify_service()                            # POST ml_service:8000/model/reload
-```
-
-Порядок: check_retrain, если retrain = True, то train, потом promote, если published, то notify_service.
-
-Контейнеру Airflow нужны папка `ml_core`, файлы `data/seed.parquet` и `data/test.parquet`, переменные из `x-ml-env` в docker-compose.yml и пакеты из `ml_service/pyproject.toml`.
+DAG `ticket_routing_retrain` каждые две минуты запускает `scripts.run_retrain_cycle` из того же образа проекта и с теми же зависимостями ML. Цикл проверяет условия, при необходимости обучает кандидата, сравнивает его с текущей моделью и уведомляет сервис после публикации. У DAG не больше одного активного прогона, пропущенные интервалы не догоняются. Не запускайте ручной `--force` одновременно с плановым прогоном.
 
 ## Разработка
 

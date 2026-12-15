@@ -1,11 +1,14 @@
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi.responses import FileResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.model_manager import MlflowSource, ModelManager
-from app.schemas import BatchIn, BatchOut, ModelInfo, PredictionOut, ReloadOut, TicketIn
+from app.schemas import BatchIn, BatchOut, FeedbackIn, HistoryItem, ModelInfo, PredictionOut, ReloadOut, TicketIn
 from ml_core import settings
 from ml_core.logger_config import setup_logger
 
@@ -44,6 +47,49 @@ def create_app(manager=None, publisher=None, enable_kafka=ENABLE_KAFKA):
             for ticket, prediction in zip(raw, predictions):
                 app.state.publisher.publish(prediction, "api", ticket)
         return predictions
+
+    @app.get("/", include_in_schema=False)
+    def operator_ui():
+        return FileResponse(Path(__file__).with_name("index.html"))
+
+    @app.get("/history", response_model=list[HistoryItem])
+    def history(limit: int = Query(50, ge=1, le=100)):
+        from ml_core.storage import get_client
+
+        try:
+            client = get_client()
+            try:
+                result = client.query(
+                    """
+                    SELECT p.ticket_id, p.queue, p.confidence, p.routed_to,
+                           p.model_version, p.created_at, nullIf(f.true_queue, '') AS true_queue
+                    FROM (
+                        SELECT ticket_id, queue, confidence, routed_to, model_version, created_at
+                        FROM predictions ORDER BY created_at DESC LIMIT {limit:UInt32}
+                    ) AS p
+                    LEFT JOIN (SELECT ticket_id, true_queue FROM feedback FINAL) AS f
+                        ON p.ticket_id = f.ticket_id
+                    ORDER BY p.created_at DESC
+                    """,
+                    parameters={"limit": limit},
+                )
+                return [dict(zip(result.column_names, row)) for row in result.result_rows]
+            finally:
+                client.close()
+        except Exception as exc:
+            raise HTTPException(503, "History is unavailable") from exc
+
+    @app.post("/feedback")
+    def feedback(item: FeedbackIn):
+        if item.true_queue not in get_manager().model.classes:
+            raise HTTPException(422, "Unknown queue")
+        if not app.state.publisher:
+            raise HTTPException(503, "Kafka feedback is unavailable")
+        try:
+            app.state.publisher.publish_feedback(item.ticket_id, item.true_queue, datetime.now(timezone.utc))
+        except Exception as exc:
+            raise HTTPException(503, "Feedback was not acknowledged by Kafka") from exc
+        return {"status": "acknowledged"}
 
     @app.post("/predict", response_model=PredictionOut)
     def predict(ticket: TicketIn):

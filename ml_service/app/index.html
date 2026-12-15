@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ticket routing operator</title>
+  <style>
+    :root { color-scheme: light; font: 16px system-ui, sans-serif; color: #1c2938; background: #f3f6f9; }
+    body { max-width: 1100px; margin: auto; padding: 24px; }
+    h1 { margin-bottom: 4px; } h2 { margin-top: 0; }
+    .muted { color: #566777; } .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px; }
+    section { background: white; border: 1px solid #dce4eb; border-radius: 10px; padding: 20px; margin-top: 20px; }
+    label { display: block; font-weight: 600; margin: 12px 0 5px; }
+    input, textarea, select, button { box-sizing: border-box; font: inherit; border: 1px solid #aabac8; border-radius: 5px; padding: 9px; }
+    input, textarea { width: 100%; } textarea { min-height: 130px; resize: vertical; }
+    button { cursor: pointer; background: #155b8c; color: white; border-color: #155b8c; } button:disabled { opacity: .6; cursor: wait; }
+    form button { margin-top: 14px; } .status { min-height: 1.5em; white-space: pre-wrap; }
+    .error { color: #a02222; } .success { color: #187246; }
+    .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #e2e8ee; vertical-align: top; } th { color: #566777; font-size: .85em; }
+    .result { line-height: 1.7; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header><h1>Ticket routing</h1><p class="muted">Classify a ticket and send a corrected queue as feedback.</p></header>
+  <div class="grid">
+    <section>
+      <h2>New ticket</h2>
+      <form id="ticket-form">
+        <label for="subject">Subject (optional)</label><input id="subject" name="subject">
+        <label for="body">Ticket text</label><textarea id="body" name="body" required></textarea>
+        <label for="language">Language (optional)</label><input id="language" name="language" placeholder="en">
+        <button type="submit">Classify ticket</button>
+      </form>
+      <p id="prediction-status" class="status" role="status"></p>
+    </section>
+    <section><h2>Latest result</h2><div id="result" class="result muted">No ticket classified yet.</div></section>
+  </div>
+  <section>
+    <h2>Recent predictions</h2>
+    <p class="muted">Most recent 50 predictions. Ticket text is not included. New predictions may take a moment to appear.</p>
+    <button id="refresh" type="button">Refresh history</button>
+    <p id="history-status" class="status" role="status"></p>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>Ticket ID</th><th>Prediction</th><th>Confidence</th><th>Routed to</th><th>Model</th><th>Recorded feedback</th></tr></thead><tbody id="history"></tbody></table></div>
+  </section>
+  <script>
+    const $ = id => document.getElementById(id);
+    let classes = [];
+    function status(element, message, kind = '') { element.textContent = message; element.className = 'status ' + kind; }
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let detail = response.statusText;
+        try { const data = await response.json(); if (typeof data.detail === 'string') detail = data.detail; } catch (_) {}
+        throw new Error(detail || `HTTP ${response.status}`);
+      }
+      return response.json();
+    }
+    const post = data => ({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    function feedbackControl(ticketId, selected) {
+      const wrapper = document.createElement('div');
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', `Correct queue for ${ticketId}`);
+      for (const name of classes) { const option = document.createElement('option'); option.value = name; option.textContent = name; select.append(option); }
+      if (classes.includes(selected)) select.value = selected;
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Send feedback'; button.disabled = !classes.length;
+      const message = document.createElement('div'); message.setAttribute('role', 'status');
+      button.addEventListener('click', async () => {
+        button.disabled = true; status(message, 'Sending…');
+        try { await request('/feedback', post({ticket_id: ticketId, true_queue: select.value})); status(message, 'Acknowledged by Kafka', 'success'); }
+        catch (error) { status(message, `Feedback failed: ${error.message}`, 'error'); }
+        finally { button.disabled = false; }
+      });
+      wrapper.append(select, document.createElement('br'), button, message); return wrapper;
+    }
+    function addText(parent, label, value) { const row = document.createElement('div'); const strong = document.createElement('strong'); strong.textContent = label + ': '; row.append(strong, document.createTextNode(value)); parent.append(row); }
+    function showResult(item, submittedText) {
+      const result = $('result'); result.replaceChildren(); result.className = 'result';
+      addText(result, 'Ticket ID', item.ticket_id); addText(result, 'Predicted queue', item.queue);
+      addText(result, 'Ticket text', submittedText);
+      addText(result, 'Confidence', (item.confidence * 100).toFixed(1) + '%'); addText(result, 'Routed to', item.routed_to); addText(result, 'Model version', item.model_version);
+      result.append(feedbackControl(item.ticket_id, item.queue));
+    }
+    async function loadClasses() { classes = await request('/classes'); }
+    async function loadHistory() {
+      status($('history-status'), 'Loading…');
+      try {
+        const items = await request('/history?limit=50'); const body = $('history'); body.replaceChildren();
+        for (const item of items) {
+          const tr = document.createElement('tr');
+          for (const value of [new Date(item.created_at + (/[zZ]|[+-]\d\d:\d\d$/.test(item.created_at) ? '' : 'Z')).toLocaleString(), item.ticket_id, item.queue, (item.confidence * 100).toFixed(1) + '%', item.routed_to, item.model_version, item.true_queue ?? '—']) {
+            const td = document.createElement('td'); td.textContent = value; tr.append(td);
+          }
+          body.append(tr);
+        }
+        status($('history-status'), items.length ? '' : 'No predictions yet.');
+      } catch (error) { status($('history-status'), `History unavailable: ${error.message}`, 'error'); }
+    }
+    $('ticket-form').addEventListener('submit', async event => {
+      event.preventDefault(); const button = event.currentTarget.querySelector('button'); button.disabled = true; status($('prediction-status'), 'Classifying…');
+      try {
+        const submittedText = $('body').value;
+        const item = await request('/predict', post({subject: $('subject').value || null, body: submittedText, language: $('language').value || null}));
+        if (!classes.length) { try { await loadClasses(); } catch (_) {} }
+        showResult(item, submittedText); status($('prediction-status'), 'Prediction complete.', 'success'); loadHistory();
+      } catch (error) { status($('prediction-status'), `Prediction failed: ${error.message}`, 'error'); }
+      finally { button.disabled = false; }
+    });
+    $('refresh').addEventListener('click', async () => { try { await loadClasses(); } catch (_) {} await loadHistory(); });
+    (async () => { try { await loadClasses(); } catch (_) {} await loadHistory(); })();
+  </script>
+</body>
+</html>

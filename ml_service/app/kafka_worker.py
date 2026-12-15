@@ -14,6 +14,7 @@ class PredictionPublisher:
     def __init__(self):
         self.producer = KafkaProducer(
             bootstrap_servers=settings.KAFKA_BROKERS,
+            acks="all",
             value_serializer=lambda x: json.dumps(x, ensure_ascii=False).encode("utf-8"),
         )
 
@@ -32,6 +33,13 @@ class PredictionPublisher:
             "latency_ms": prediction["latency_ms"],
             "created_at": prediction["created_at"].strftime("%Y-%m-%d %H:%M:%S.%f"),
         })
+
+    def publish_feedback(self, ticket_id, true_queue, labeled_at):
+        self.producer.send(settings.FEEDBACK_TOPIC, {
+            "ticket_id": ticket_id,
+            "true_queue": true_queue,
+            "labeled_at": labeled_at.strftime("%Y-%m-%d %H:%M:%S.%f"),
+        }).get(timeout=10)
 
     def close(self):
         self.producer.flush()
