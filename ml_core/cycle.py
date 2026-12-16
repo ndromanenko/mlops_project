@@ -16,11 +16,11 @@ def check_retrain(force=False):
     return retrain_policy.check(storage.get_client(), force)
 
 
-def train(trigger="scheduled"):
+def train(trigger="scheduled", model_type=settings.RETRAIN_MODEL):
     from ml_core.train import build_training_frame, train_candidate
 
     labeled = storage.fetch_labeled_tickets(storage.get_client(), settings.TRAIN_MAX_ROWS)
-    return train_candidate(build_training_frame(labeled), trigger)
+    return train_candidate(build_training_frame(labeled), trigger, model_type)
 
 
 def promote(version):
@@ -35,13 +35,13 @@ def notify_service():
     return response.json()
 
 
-def run_cycle(force=False):
+def run_cycle(force=False, model_type=settings.RETRAIN_MODEL):
     decision = check_retrain(force)
     if not decision["retrain"]:
         return {"decision": decision, "result": "skipped"}
-    candidate = train("manual" if force else "auto")
+    candidate = train("manual" if force else "auto", model_type)
     result = promote(candidate["version"])
     if result["decision"] == "published":
         notify_service()
     return {"decision": decision, "result": result["decision"], "version": candidate["version"],
-            "reason": result["reason"]}
+            "model": model_type, "reason": result["reason"]}

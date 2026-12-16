@@ -51,6 +51,7 @@ class BatchOut(BaseModel):
 
 class ModelInfo(BaseModel):
     name: str
+    algorithm: str
     version: str
     run_id: str
     loaded_at: datetime

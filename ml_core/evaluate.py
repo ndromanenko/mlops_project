@@ -35,7 +35,8 @@ def score_model(pipeline, df):
 
 
 def confusion_frame(pipeline, df):
-    pred = pipeline.predict(df[["subject", "body"]])
+    # CatBoost возвращает метки в виде столбца (n, 1)
+    pred = pipeline.predict(df[["subject", "body"]]).reshape(-1)
     matrix = confusion_matrix(df["queue"], pred, labels=CLASSES)
     return pd.DataFrame(matrix, index=CLASSES, columns=CLASSES)
 
