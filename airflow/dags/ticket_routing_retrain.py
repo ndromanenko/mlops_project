@@ -17,7 +17,7 @@ with DAG(
         task_id="check_train_and_publish",
         bash_command="/opt/venv/bin/python -m scripts.run_retrain_cycle",
         cwd="/app",
-        execution_timeout=timedelta(minutes=5),
+        execution_timeout=timedelta(minutes=15),
         do_xcom_push=False,
         skip_on_exit_code=None,
     )

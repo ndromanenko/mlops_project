@@ -3,7 +3,7 @@ import json
 import pandas as pd
 
 from ml_core import settings
-from ml_core.evaluate import decide, score_model
+from ml_core.evaluate import score_model, select_best
 from ml_core.model import MODEL_TYPES
 from ml_core.train import build_training_frame, fit_pipeline, split_training_frame
 
@@ -22,11 +22,8 @@ def compare_models():
             "test": score_model(pipeline, test_df),
         }
 
-    promotions = {}
-    for model_type, metrics in models.items():
-        if model_type != "logreg":
-            decision, reason = decide(metrics["test"], models["logreg"]["test"])
-            promotions[model_type] = {"decision": decision, "reason": reason}
+    scores = {name: metrics["validation"] for name, metrics in models.items() if name != "logreg"}
+    winner, promotions = select_best(scores, models["logreg"]["validation"])
 
     return {
         "train_rows": len(train_df),
@@ -35,6 +32,7 @@ def compare_models():
         "random_state": settings.RANDOM_STATE,
         "confidence_threshold": settings.CONFIDENCE_THRESHOLD,
         "models": models,
+        "simulated_winner": winner or "logreg",
         "simulated_promotions": promotions,
         # совместимость с первым отчётом по CatBoost
         "simulated_promotion": promotions["catboost"],

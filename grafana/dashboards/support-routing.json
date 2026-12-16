@@ -457,7 +457,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT ts, version, decision, reason, candidate_accuracy, candidate_auto_accuracy, candidate_coverage FROM support.model_registry_log WHERE $__timeFilter_ms(ts) ORDER BY ts DESC LIMIT 100"
+          "rawSql": "SELECT ts, version, decision, reason, candidate_macro_f1, champion_version, champion_macro_f1, candidate_auto_accuracy, candidate_coverage, candidate_accuracy FROM support.model_registry_log WHERE $__timeFilter_ms(ts) ORDER BY ts DESC LIMIT 100"
         }
       ],
       "fieldConfig": {

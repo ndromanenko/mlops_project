@@ -37,9 +37,29 @@ def set_champion(version):
     client.set_registered_model_alias(settings.MODEL_NAME, settings.CHAMPION_ALIAS, version)
 
 
+def log_decision(version, cycle_id, candidate):
+    tags = {
+        "algorithm": candidate["model"],
+        "cycle_id": cycle_id,
+        "champion_version": candidate["champion_version"] or "",
+        "decision_reason": candidate["reason"],
+        "decision": candidate["decision"],
+    }
+    for key, value in tags.items():
+        client.set_model_version_tag(settings.MODEL_NAME, version, key, value)
+    if candidate["champion_metrics"]:
+        metrics = {f"champion_{k}": v for k, v in candidate["champion_metrics"].items()}
+        mlflow.log_metrics(metrics, run_id=candidate["run_id"])
+
+
 def last_training_time():
     versions = client.search_model_versions(f"name='{settings.MODEL_NAME}'")
-    if not versions:
-        return None
-    ts = max(v.creation_timestamp for v in versions)
-    return datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+    times = []
+    for version in versions:
+        if not version.tags.get("decision"):
+            continue
+        if "cycle_id" in version.tags:
+            times.append(datetime.fromisoformat(version.tags["cycle_id"]))
+        else:
+            times.append(datetime.fromtimestamp(version.creation_timestamp / 1000, tz=timezone.utc))
+    return max(times, default=None)
