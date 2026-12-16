@@ -102,7 +102,7 @@ class ModelManager:
 
         predictions = []
         for ticket, row in zip(tickets, proba):
-            order = np.argsort(row)[::-1]
+            order = np.argsort(-row, kind="stable")
             queue = model.classes[order[0]]
             confidence = float(row[order[0]])
             predictions.append({

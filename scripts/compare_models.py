@@ -22,7 +22,12 @@ def compare_models():
             "test": score_model(pipeline, test_df),
         }
 
-    decision, reason = decide(models["catboost"]["test"], models["logreg"]["test"])
+    promotions = {}
+    for model_type, metrics in models.items():
+        if model_type != "logreg":
+            decision, reason = decide(metrics["test"], models["logreg"]["test"])
+            promotions[model_type] = {"decision": decision, "reason": reason}
+
     return {
         "train_rows": len(train_df),
         "validation_rows": len(val_df),
@@ -30,7 +35,9 @@ def compare_models():
         "random_state": settings.RANDOM_STATE,
         "confidence_threshold": settings.CONFIDENCE_THRESHOLD,
         "models": models,
-        "simulated_promotion": {"decision": decision, "reason": reason},
+        "simulated_promotions": promotions,
+        # совместимость с первым отчётом по CatBoost
+        "simulated_promotion": promotions["catboost"],
     }
 
 
