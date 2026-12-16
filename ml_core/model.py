@@ -1,13 +1,28 @@
 from catboost import CatBoostClassifier
+from sklearn import config_context
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
 from ml_core import settings
 from ml_core.features import texts_from_frame
 
-MODEL_TYPES = ("logreg", "catboost")
+MODEL_TYPES = ("logreg", "catboost", "knn")
+
+
+class TicketKNN(KNeighborsClassifier):
+    def predict_proba(self, X):
+        with config_context(working_memory=64):
+            proba = super().predict_proba(X)
+        empty = X.count_nonzero(axis=1) == 0
+        proba[empty] = 1 / len(self.classes_)
+        return proba
+
+    def predict(self, X):
+        proba = self.predict_proba(X)
+        return self.classes_[proba.argmax(axis=1)]
 
 
 def build_pipeline(model_type="logreg"):
@@ -19,6 +34,8 @@ def build_pipeline(model_type="logreg"):
                                  iterations=500, depth=5, learning_rate=0.2, l2_leaf_reg=1,
                                  rsm=0.08, border_count=8, random_seed=settings.RANDOM_STATE,
                                  thread_count=4, verbose=False, allow_writing_files=False)
+    elif model_type == "knn":
+        clf = TicketKNN(n_neighbors=5, metric="cosine", weights="distance", algorithm="brute")
     else:
         raise ValueError(f"Unknown model: {model_type}. Expected one of {MODEL_TYPES}")
 
