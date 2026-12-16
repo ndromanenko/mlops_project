@@ -27,6 +27,7 @@ CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", 0.5))
 MANUAL_REVIEW = "manual_review"
 VAL_SIZE = 0.2
 TFIDF_MAX_FEATURES = 50_000
+RETRAIN_MODEL = os.getenv("RETRAIN_MODEL", "logreg")
 TRAIN_MAX_ROWS = 50_000
 
 # критерии переобучения

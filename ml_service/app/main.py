@@ -104,6 +104,7 @@ def create_app(manager=None, publisher=None, enable_kafka=ENABLE_KAFKA):
         model = get_manager().model
         return {
             "name": settings.MODEL_NAME,
+            "algorithm": model.algorithm,
             "version": model.version,
             "run_id": model.run_id,
             "loaded_at": model.loaded_at,

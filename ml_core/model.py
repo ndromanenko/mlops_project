@@ -1,3 +1,4 @@
+from catboost import CatBoostClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
@@ -6,12 +7,24 @@ from sklearn.preprocessing import FunctionTransformer
 from ml_core import settings
 from ml_core.features import texts_from_frame
 
+MODEL_TYPES = ("logreg", "catboost")
 
-def build_pipeline():
+
+def build_pipeline(model_type="logreg"):
+    if model_type == "logreg":
+        clf = LogisticRegression(max_iter=3000, class_weight="balanced",
+                                 random_state=settings.RANDOM_STATE)
+    elif model_type == "catboost":
+        clf = CatBoostClassifier(loss_function="MultiClass", auto_class_weights="SqrtBalanced",
+                                 iterations=500, depth=5, learning_rate=0.2, l2_leaf_reg=1,
+                                 rsm=0.08, border_count=8, random_seed=settings.RANDOM_STATE,
+                                 thread_count=4, verbose=False, allow_writing_files=False)
+    else:
+        raise ValueError(f"Unknown model: {model_type}. Expected one of {MODEL_TYPES}")
+
     return Pipeline([
         ("text", FunctionTransformer(texts_from_frame)),
         ("tfidf", TfidfVectorizer(ngram_range=(1, 2), max_features=settings.TFIDF_MAX_FEATURES,
                                   min_df=2, sublinear_tf=True)),
-        ("clf", LogisticRegression(max_iter=3000, class_weight="balanced",
-                                   random_state=settings.RANDOM_STATE)),
+        ("clf", clf),
     ])

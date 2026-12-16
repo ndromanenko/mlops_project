@@ -22,6 +22,7 @@ class LoadedModel:
     classes: list
     metrics: dict
     loaded_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    algorithm: str = "unknown"
 
 
 class MlflowSource:
@@ -35,8 +36,9 @@ class MlflowSource:
 
         mv = registry.client.get_model_version(settings.MODEL_NAME, version)
         pipeline = registry.load(version)
-        run_metrics = registry.client.get_run(mv.run_id).data.metrics
-        return LoadedModel(pipeline, version, mv.run_id, list(pipeline.classes_), run_metrics)
+        run = registry.client.get_run(mv.run_id)
+        return LoadedModel(pipeline, version, mv.run_id, list(pipeline.classes_), run.data.metrics,
+                           algorithm=run.data.params.get("model", "unknown"))
 
 
 class ModelManager:
@@ -52,14 +54,14 @@ class ModelManager:
 
     def refresh(self):
         with self.lock:
-            version = self.source.champion_version()
-            if version is None or (self.model and self.model.version == version):
-                return False
             try:
+                version = self.source.champion_version()
+                if version is None or (self.model and self.model.version == version):
+                    return False
                 new_model = self.source.load(version)
             except Exception:
                 metrics.MODEL_RELOADS.labels(result="failed").inc()
-                log.exception(f"Не удалось загрузить модель v{version}")
+                log.exception("Не удалось проверить или загрузить champion")
                 return False
 
             if self.model:

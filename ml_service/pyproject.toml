@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Ticket routing inference service (FastAPI + Kafka) and ml_core training jobs"
 requires-python = ">=3.12"
 dependencies = [
+    "catboost==1.2.10",
     "clickhouse-connect>=0.8",
     "fastapi>=0.115",
     "kafka-python>=2.2",

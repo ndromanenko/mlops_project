@@ -3,6 +3,7 @@ name = "ticket-routing"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "catboost==1.2.10",
     "clickhouse-connect>=1.14.0",
     "fastapi>=0.168.0",
     "kafka-python>=3.0.13",

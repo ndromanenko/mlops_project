@@ -8,6 +8,7 @@ x-ml-env: &ml-env
   CLICKHOUSE_DB: support
   MIN_NEW_LABELS: "200"
   MONITOR_WINDOW: "500"
+  RETRAIN_MODEL: ${RETRAIN_MODEL:-logreg}
   MAX_MODEL_AGE_HOURS: "1"
 
 services:

@@ -14,13 +14,19 @@ client = MlflowClient()
 def champion():
     try:
         return client.get_model_version_by_alias(settings.MODEL_NAME, settings.CHAMPION_ALIAS)
-    except MlflowException:
-        return None
+    except MlflowException as exc:
+        if exc.error_code == "RESOURCE_DOES_NOT_EXIST":
+            return None
+        # в MLflow 3.18 отсутствие алиаса и отсутствие модели имеют разные коды
+        missing_alias = f"Registered model alias {settings.CHAMPION_ALIAS} not found"
+        if exc.error_code == "INVALID_PARAMETER_VALUE" and missing_alias in str(exc):
+            return None
+        raise
 
 
 def champion_version():
     mv = champion()
-    return mv.version if mv else None
+    return str(mv.version) if mv else None
 
 
 def load(version):
