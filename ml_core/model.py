@@ -1,4 +1,3 @@
-import numpy as np
 from catboost import CatBoostClassifier
 from sklearn import config_context
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -15,11 +14,9 @@ MODEL_TYPES = ("logreg", "catboost", "knn")
 
 class TicketKNN(KNeighborsClassifier):
     def predict_proba(self, X):
-        # считаем расстояния частями, чтобы не держать всю матрицу в памяти
         with config_context(working_memory=64):
             proba = super().predict_proba(X)
-        # у пустого TF-IDF все соседи равноудалены
-        empty = np.asarray(X.sum(axis=1)).ravel() == 0
+        empty = X.count_nonzero(axis=1) == 0
         proba[empty] = 1 / len(self.classes_)
         return proba
 
