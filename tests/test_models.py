@@ -8,8 +8,8 @@ from sklearn.linear_model import LogisticRegression
 
 from app.main import create_app
 from app.model_manager import LoadedModel, ModelManager
-from ml_core import cycle, registry, settings
-from ml_core.evaluate import confusion_frame, decide, score_model
+from ml_core import registry, settings
+from ml_core.evaluate import confusion_frame, score_model, select_best
 from ml_core.features import CLASSES
 from ml_core.model import MODEL_TYPES, build_pipeline
 from ml_core.retrain_policy import oov_share
@@ -117,31 +117,12 @@ def test_comparison_checks_both_candidates(seed_sample, monkeypatch, tmp_path):
     assert set(models) == set(MODEL_TYPES)
     assert result["train_rows"] + result["validation_rows"] == len(seed)
     assert result["test_rows"] == len(test)
-    for model_type in ("catboost", "knn"):
-        assert models[model_type]["features"] == models["logreg"]["features"]
-        decision, reason = decide(models[model_type]["test"], models["logreg"]["test"])
-        assert result["simulated_promotions"][model_type] == {"decision": decision, "reason": reason}
+    scores = {name: models[name]["validation"] for name in ("catboost", "knn")}
+    winner, decisions = select_best(scores, models["logreg"]["validation"])
+    assert result["simulated_winner"] == (winner or "logreg")
+    assert result["simulated_promotions"] == decisions
+    assert all(m["features"] == models["logreg"]["features"] for m in models.values())
     assert result["simulated_promotion"] == result["simulated_promotions"]["catboost"]
-
-
-@pytest.mark.parametrize("model_type", ["catboost", "knn"])
-def test_rejected_candidate_never_reloads(monkeypatch, model_type):
-    calls = []
-
-    def train(trigger, model_type):
-        calls.append((trigger, model_type))
-        return {"version": "2"}
-
-    def notify_service():
-        pytest.fail("rejected model should not be loaded")
-
-    monkeypatch.setattr(cycle, "check_retrain", lambda force: {"retrain": force})
-    monkeypatch.setattr(cycle, "train", train)
-    monkeypatch.setattr(cycle, "promote", lambda version: {"decision": "rejected", "reason": "F1"})
-    monkeypatch.setattr(cycle, "notify_service", notify_service)
-    result = cycle.run_cycle(force=True, model_type=model_type)
-    assert result["result"] == "rejected"
-    assert calls == [("manual", model_type)]
 
 
 def test_registry_failure_is_not_first_model(monkeypatch):

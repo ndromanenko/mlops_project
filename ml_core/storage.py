@@ -16,11 +16,11 @@ def get_client():
 def fetch_labeled_tickets(ch, limit):
     return ch.query_df(f"""
         SELECT t.ticket_id AS ticket_id, t.subject AS subject, t.body AS body,
-               t.language AS language, f.last_queue AS queue
+               t.language AS language, f.last_queue AS queue, t.created_at AS created_at
         FROM tickets AS t FINAL
         INNER JOIN (SELECT ticket_id, argMax(true_queue, labeled_at) AS last_queue, max(labeled_at) AS last_labeled_at
                     FROM feedback GROUP BY ticket_id) AS f ON t.ticket_id = f.ticket_id
-        ORDER BY f.last_labeled_at DESC
+        ORDER BY f.last_labeled_at DESC, t.ticket_id
         LIMIT {int(limit)}
     """)
 
@@ -64,9 +64,10 @@ def log_retrain_check(ch, champion_version, retrain, reasons, stats):
 def log_registry_decision(ch, result):
     cand = result["candidate_metrics"]
     champ = result["champion_metrics"]
+    reason = f"{result['model']}: {result['reason']}"
     ch.insert(
         "model_registry_log",
-        [[settings.MODEL_NAME, result["version"], result["run_id"], result["decision"], result["reason"],
+        [[settings.MODEL_NAME, result["version"], result["run_id"], result["decision"], reason,
           result["train_rows"], cand["macro_f1"], cand["accuracy"], cand["auto_accuracy"], cand["coverage"],
           result["champion_version"] or "", champ["macro_f1"] if champ else None]],
         column_names=["model_name", "version", "run_id", "decision", "reason", "train_rows",

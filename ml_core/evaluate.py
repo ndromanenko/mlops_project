@@ -1,3 +1,5 @@
+from math import isfinite
+
 import pandas as pd
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 
@@ -42,51 +44,75 @@ def confusion_frame(pipeline, df):
 
 
 def decide(candidate, champion):
-    if champion is None:
-        return "published", "первая модель"
+    for metrics in (candidate, champion):
+        if metrics is not None and not all(isfinite(value) for value in metrics.values()):
+            return "rejected", "некорректные метрики"
 
     problems = []
-    if candidate["macro_f1"] < champion["macro_f1"] - settings.PROMOTE_F1_TOLERANCE:
-        problems.append(f"macro-F1 {candidate['macro_f1']:.4f} хуже champion {champion['macro_f1']:.4f}")
-    for cls in CLASSES:
-        drop = champion[class_key(cls)] - candidate[class_key(cls)]
-        if drop > settings.PROMOTE_MAX_CLASS_F1_DROP:
-            problems.append(f"F1 отдела {cls} упал на {drop:.3f}")
     if candidate["auto_accuracy"] < settings.PROMOTE_MIN_AUTO_ACCURACY:
         problems.append(f"точность авто-роутинга {candidate['auto_accuracy']:.3f}")
 
+    if champion is not None:
+        gain = candidate["macro_f1"] - champion["macro_f1"]
+        if gain + 1e-12 < settings.PROMOTE_MIN_F1_GAIN:
+            problems.append(f"прирост macro-F1 {gain:.4f} меньше {settings.PROMOTE_MIN_F1_GAIN}")
+        for cls in CLASSES:
+            drop = champion[class_key(cls)] - candidate[class_key(cls)]
+            if drop > settings.PROMOTE_MAX_CLASS_F1_DROP + 1e-12:
+                problems.append(f"F1 отдела {cls} упал на {drop:.3f}")
+        drop = champion["coverage"] - candidate["coverage"]
+        if drop > settings.PROMOTE_MAX_COVERAGE_DROP + 1e-12:
+            problems.append(f"доля автоназначений упала на {drop:.3f}")
+
     if problems:
         return "rejected", "; ".join(problems)
+    if champion is None:
+        return "published", "первая модель"
     return "published", f"macro-F1 {candidate['macro_f1']:.4f} vs champion {champion['macro_f1']:.4f}"
 
 
-def compare_and_promote(version, ch):
-    from ml_core import registry
+def select_best(scores, champion):
+    decisions = {}
+    passed = []
+    for model_type, metrics in scores.items():
+        decision, reason = decide(metrics, champion)
+        decisions[model_type] = {"decision": decision, "reason": reason}
+        if decision == "published":
+            passed.append(model_type)
 
-    test_df = pd.read_parquet(settings.TEST_PATH)
-    candidate = score_model(registry.load(version), test_df)
-    champion_version = registry.champion_version()
-    champion = score_model(registry.load(champion_version), test_df) if champion_version else None
-    decision, reason = decide(candidate, champion)
+    if not passed:
+        return None, decisions
 
-    run_id = registry.client.get_model_version(settings.MODEL_NAME, version).run_id
-    registry.client.set_model_version_tag(settings.MODEL_NAME, version, "decision", decision)
-    registry.client.set_model_version_tag(settings.MODEL_NAME, version, "decision_reason", reason)
-    if decision == "published":
-        registry.set_champion(version)
-    log.info(f"v{version} vs champion v{champion_version}: {decision} ({reason})")
+    winner = max(passed, key=lambda name: scores[name]["macro_f1"])
+    for model_type in passed:
+        if model_type != winner:
+            reason = f"выбран {winner} с macro-F1 {scores[winner]['macro_f1']:.4f}"
+            decisions[model_type] = {"decision": "rejected", "reason": reason}
+    return winner, decisions
 
-    result = {
-        "version": version,
-        "run_id": run_id,
-        "train_rows": int(registry.client.get_run(run_id).data.params["train_rows"]),
-        "candidate_metrics": candidate,
-        "champion_version": champion_version,
-        "champion_metrics": champion,
-        "decision": decision,
-        "reason": reason,
-    }
-    from ml_core.storage import log_registry_decision
 
-    log_registry_decision(ch, result)
-    return result
+def compare_and_promote(ch, candidates, champion_version, champion, cycle_id):
+    from ml_core import registry, storage
+
+    scores = {name: candidate["candidate_metrics"] for name, candidate in candidates.items()}
+    winner, decisions = select_best(scores, champion)
+
+    if registry.champion_version() != champion_version:
+        winner = None
+        for name in candidates:
+            decisions[name] = {"decision": "rejected", "reason": "champion изменился во время обучения"}
+
+    if winner:
+        registry.set_champion(candidates[winner]["version"])
+
+    for name, candidate in candidates.items():
+        candidate.update(decisions[name])
+        candidate["model"] = name
+        candidate["champion_version"] = champion_version
+        candidate["champion_metrics"] = champion
+        version = candidate["version"]
+        registry.log_decision(version, cycle_id, candidate)
+        storage.log_registry_decision(ch, candidate)
+        log.info(f"{name} v{version} vs champion v{champion_version}: "
+                 f"{candidate['decision']} ({candidate['reason']})")
+    return winner

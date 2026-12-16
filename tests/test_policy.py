@@ -1,7 +1,7 @@
 import pytest
 
 from ml_core import settings
-from ml_core.evaluate import class_key, decide
+from ml_core.evaluate import class_key, decide, select_best
 from ml_core.features import CLASSES
 from ml_core.retrain_policy import psi, should_retrain
 
@@ -69,8 +69,8 @@ def test_psi():
     assert psi(uniform, {CLASSES[0]: 0.9, CLASSES[1]: 0.1}) > settings.PSI_MAX
 
 
-def make_metrics(macro_f1=0.5, auto_accuracy=0.9):
-    metrics = {"macro_f1": macro_f1, "auto_accuracy": auto_accuracy}
+def make_metrics(macro_f1=0.5, auto_accuracy=0.9, coverage=0.3):
+    metrics = {"macro_f1": macro_f1, "auto_accuracy": auto_accuracy, "coverage": coverage}
     metrics.update({class_key(c): 0.5 for c in CLASSES})
     return metrics
 
@@ -79,8 +79,50 @@ def test_first_model_published():
     assert decide(make_metrics(), None)[0] == "published"
 
 
-def test_small_drop_published():
-    assert decide(make_metrics(macro_f1=0.498), make_metrics())[0] == "published"
+@pytest.mark.parametrize("f1", [0.498, 0.5, 0.50499, float("nan")])
+def test_insufficient_gain_rejected(f1):
+    assert decide(make_metrics(macro_f1=f1), make_metrics())[0] == "rejected"
+
+
+def test_thresholds_are_inclusive():
+    candidate = make_metrics(macro_f1=0.505, auto_accuracy=0.8)
+    candidate["f1_sales"] = 0.4
+    assert decide(candidate, make_metrics())[0] == "published"
+
+
+def test_coverage_limit(monkeypatch):
+    candidate = make_metrics(macro_f1=0.6, coverage=0.28)
+    monkeypatch.setattr(settings, "PROMOTE_MAX_COVERAGE_DROP", 0)
+    assert decide(candidate, make_metrics())[0] == "rejected"
+    monkeypatch.setattr(settings, "PROMOTE_MAX_COVERAGE_DROP", 0.02)
+    assert decide(candidate, make_metrics())[0] == "published"
+
+
+def test_best_eligible_candidate():
+    scores = {
+        "logreg": make_metrics(0.52),
+        "catboost": make_metrics(0.65, auto_accuracy=0.79),
+        "knn": make_metrics(0.55),
+    }
+    winner, decisions = select_best(scores, make_metrics())
+    assert winner == "knn"
+    assert decisions["logreg"]["decision"] == "rejected"
+    assert "авто" in decisions["catboost"]["reason"]
+    assert decisions["knn"]["decision"] == "published"
+
+
+def test_tie_publishes_only_first():
+    scores = {"logreg": make_metrics(0.51), "catboost": make_metrics(0.55), "knn": make_metrics(0.55)}
+    winner, decisions = select_best(scores, make_metrics())
+    assert winner == "catboost"
+    assert [name for name, result in decisions.items() if result["decision"] == "published"] == ["catboost"]
+
+
+def test_no_eligible_candidates():
+    scores = {"logreg": make_metrics(), "catboost": make_metrics(0.6, 0.7), "knn": make_metrics(0.49)}
+    winner, decisions = select_best(scores, make_metrics())
+    assert winner is None
+    assert all(result["decision"] == "rejected" for result in decisions.values())
 
 
 def test_worse_rejected():

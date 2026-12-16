@@ -76,8 +76,9 @@ def collect_stats(ch):
     run = registry.client.get_run(champion.run_id)
     created = datetime.fromtimestamp(champion.creation_timestamp / 1000, tz=timezone.utc)
     stats["model_age_hours"] = (datetime.now(timezone.utc) - created).total_seconds() / 3600
-    stats["baseline_accuracy"] = run.data.metrics["test_accuracy"]
-    stats["baseline_manual_share"] = run.data.metrics["test_manual_share"]
+    prefix = "val" if run.data.tags.get("cycle_id") else "test"
+    stats["baseline_accuracy"] = run.data.metrics[f"{prefix}_accuracy"]
+    stats["baseline_manual_share"] = run.data.metrics[f"{prefix}_manual_share"]
 
     labeled = storage.fetch_recent_labeled(ch, champion.version, settings.MONITOR_WINDOW)
     stats["labeled_window_size"] = len(labeled)
